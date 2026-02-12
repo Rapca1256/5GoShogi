@@ -1,5 +1,4 @@
 from collections import Counter, deque
-import random
 import copy
 
 # 盤面の大きさ
@@ -548,67 +547,143 @@ class GoGoShogi:
 
 
 class AlphaBeta:
-    def __init__(self):
+    """Alpha-Beta探索で手を選ぶCPU。"""
+
+    PIECE_SCORE = {
+        PAWN: 1,
+        SILVER: 3,
+        GOLD: 4,
+        BISHOP: 5,
+        ROOK: 6,
+        KING: 100,
+        PPAWN: 4,
+        PSILVER: 5,
+        PBISHOP: 7,
+        PROOK: 8
+    }
+
+    def __init__(self, max_depth=2):
+        self.max_depth = max_depth
+
+    def choose_action(self, shogi):
+        """現在手番の最善手を返す。戻り値: ("move"|"put", action_tuple)"""
+        legals = shogi.get_legal_action()
+        actions = self._combine_actions(legals)
+        if not actions:
+            return None
+
+        root_color = shogi.turn
+        best_score = -float('inf')
+        best_action = actions[0]
+        alpha = -float('inf')
+        beta = float('inf')
+
+        for action in actions:
+            child = copy.deepcopy(shogi)
+            self._apply_action(child, action)
+            score = self._search(child, self.max_depth - 1, alpha, beta, root_color)
+            if score > best_score:
+                best_score = score
+                best_action = action
+            alpha = max(alpha, best_score)
+
+        return best_action
+
+    def _search(self, shogi, depth, alpha, beta, root_color):
+        is_end, winner, _ = shogi.check_game_end()
+        if is_end:
+            if winner == 0:
+                return 0
+            return 10000 if winner == root_color else -10000
+
+        if depth == 0:
+            return self._evaluate(shogi, root_color)
+
+        legals = shogi.get_legal_action()
+        actions = self._combine_actions(legals)
+        if not actions:
+            return self._evaluate(shogi, root_color)
+
+        maximizing = (shogi.turn == root_color)
+
+        if maximizing:
+            value = -float('inf')
+            for action in actions:
+                child = copy.deepcopy(shogi)
+                self._apply_action(child, action)
+                value = max(value, self._search(child, depth - 1, alpha, beta, root_color))
+                alpha = max(alpha, value)
+                if alpha >= beta:
+                    break
+            return value
+
+        value = float('inf')
+        for action in actions:
+            child = copy.deepcopy(shogi)
+            self._apply_action(child, action)
+            value = min(value, self._search(child, depth - 1, alpha, beta, root_color))
+            beta = min(beta, value)
+            if alpha >= beta:
+                break
+        return value
+
+    def _evaluate(self, shogi, root_color):
+        """root_color視点の評価値（大きいほど有利）。"""
+        score = 0
+
+        for y in range(STATE_SIZE):
+            for x in range(STATE_SIZE):
+                owner, p_type = shogi._piece_type(y, x)
+                if owner == 0:
+                    continue
+                value = self.PIECE_SCORE[p_type]
+                score += value if owner == root_color else -value
+
+        for p_type, count in shogi.captured[root_color].items():
+            score += self.PIECE_SCORE[p_type] * count
+        for p_type, count in shogi.captured[-root_color].items():
+            score -= self.PIECE_SCORE[p_type] * count
+
+        return score
+
+    @staticmethod
+    def _combine_actions(legals):
+        actions = [('move', action) for action in legals['move']]
+        actions.extend(('put', action) for action in legals['put'])
+        return actions
+
+    @staticmethod
+    def _apply_action(shogi, action):
+        action_type, params = action
+        if action_type == 'move':
+            shogi.move(*params)
+        else:
+            shogi.put(*params)
 
 
 if __name__ == '__main__':
     shogi = GoGoShogi()
-    done = False
-    while True:
-        legals = shogi.get_legal_action()
-        print(str(shogi))
-        print(legals)
+    cpu = AlphaBeta(max_depth=2)
 
-        # 2. 終了判定
+    while True:
+        print(str(shogi))
         is_end, winner, reason = shogi.check_game_end()
 
         if is_end:
             winner_name = "先手" if winner == 1 else ("後手" if winner == -1 else "引き分け")
-            print(f"ゲーム終了: {winner_name}の勝利 ({reason})")
+            print(f"ゲーム終了: {winner_name} ({reason})")
             break
 
-        # --- 修正箇所: 手の選び方 ---
-
-        # move と put のリストを取得
-        moves = legals['move']
-        puts = legals['put']
-
-        # どちらも空なら「投了」または「引き分け」
-        if not moves and not puts:
+        selected = cpu.choose_action(shogi)
+        if selected is None:
             print("合法手がありません")
             break
 
-        # moveがあるならmove、なければput、あるいはランダムなど
-        # ここでは「moveがあればmove優先、なければput」にする例
-        r = random.randint(0, 1)
-        if moves and puts:
-            if r == 0:
-                put_or_move = 'move'
-                choosen = random.choice(moves)
-            else:
-                put_or_move = 'put'
-                choosen = random.choice(puts)
-        elif moves:
-            put_or_move = 'move'
-            choosen = random.choice(moves)
+        action_type, action = selected
+        print(f"選択: {action_type}, {action}")
+
+        if action_type == 'move':
+            shogi.move(*action)
         else:
-            put_or_move = 'put'
-            choosen = random.choice(puts)
-
-        # ランダムに選びたい場合はこちら
-        # candidates = []
-        # if moves: candidates.append(('move', moves))
-        # if puts: candidates.append(('put', puts))
-        # put_or_move, target_list = random.choice(candidates)
-        # choosen = random.choice(target_list)
-
-        # -------------------------
-
-        print(f"選択: {put_or_move}, {choosen}")
-
-        if put_or_move == 'put':
-            shogi.put(*choosen)
-        else:
-            shogi.move(*choosen)
-
+            shogi.put(*action)
 
